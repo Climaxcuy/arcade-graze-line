@@ -44,7 +44,7 @@ for (const s of shots) {
   await page.goto(`http://127.0.0.1:${port}/index.html?look=${look}&shot=${s.shot}&seed=20261202`, { waitUntil: 'load' });
   await page.waitForTimeout(s.shot === 'cover' ? 1200 : 700);
   const file = join(outDir, `${s.name}.jpg`);
-  await page.screenshot({ path: file, type: 'jpeg', quality: 88 });
+  await page.screenshot({ path: file, type: 'jpeg', quality: 95 });
   const st = await page.evaluate(() => window.__graze.state());
   console.log(`${s.name}.jpg  look=${look}  state=`, JSON.stringify(st));
 }
