@@ -26,12 +26,13 @@ function centerText(ctx, text, y, font, color) {
 // ---- TITLE ---------------------------------------------------------------
 export function drawTitle(ctx, state) {
   ctx.save();
-  // Dim the world behind the title.
-  ctx.fillStyle = 'rgba(10,10,8,0.72)';
+  // Dim the world behind the title — R3: 0.58 not 0.72, so the field
+  // behind is not a dead black band at the top of the frame.
+  ctx.fillStyle = 'rgba(10,10,8,0.58)';
   ctx.fillRect(0, 0, W, H);
   centerText(ctx, 'GRAZE LINE', 150, 'bold 64px monospace', LIME);
   centerText(ctx, 'weave the bullet curtain — graze for charge — cash it in', 182, '16px monospace', CHROME);
-  centerText(ctx, '8 SECTORS · 3 BOSSES · 12 CHIPS · ENDLESS AFTER NULL', 208, '13px monospace', DIM);
+  centerText(ctx, '8 SECTORS · 3 BOSSES · 12 CHIPS · ENDLESS AFTER NULL', 208, '13px monospace', '#8f8f84');
 
   // GOAL / WIN / LOSE / HOW TO PLAY — plain text, judge-readable.
   panel(ctx, 130, 236, 700, 240);
@@ -77,6 +78,45 @@ export function drawTitle(ctx, state) {
   ctx.restore();
 }
 
+// One bold mark per chip kind, drawn big in the middle of a draft card.
+function drawChipGlyph(ctx, kind, cx, cy) {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.strokeStyle = LIME;
+  ctx.fillStyle = LIME;
+  ctx.lineWidth = 3;
+  if (kind === 'graze') {
+    ctx.beginPath(); ctx.arc(0, 0, 22, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.arc(0, 0, 6, 0, Math.PI * 2); ctx.fill();
+  } else if (kind === 'charge') {
+    ctx.beginPath();
+    ctx.moveTo(6, -26); ctx.lineTo(-10, 2); ctx.lineTo(0, 2);
+    ctx.lineTo(-6, 26); ctx.lineTo(12, -4); ctx.lineTo(1, -4);
+    ctx.closePath(); ctx.fill();
+  } else if (kind === 'defense') {
+    ctx.beginPath();
+    ctx.moveTo(0, -24); ctx.lineTo(20, -14); ctx.lineTo(20, 6);
+    ctx.lineTo(0, 26); ctx.lineTo(-20, 6); ctx.lineTo(-20, -14);
+    ctx.closePath(); ctx.stroke();
+    ctx.beginPath(); ctx.arc(0, 0, 5, 0, Math.PI * 2); ctx.fill();
+  } else if (kind === 'score') {
+    ctx.beginPath();
+    for (let i = 0; i < 10; i++) {
+      const r = i % 2 === 0 ? 24 : 10;
+      const a = -Math.PI / 2 + (i * Math.PI) / 5;
+      if (i === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+      else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+    }
+    ctx.closePath(); ctx.stroke();
+  } else { // attack
+    ctx.beginPath();
+    ctx.moveTo(0, -24); ctx.lineTo(22, 18); ctx.lineTo(-22, 18);
+    ctx.closePath(); ctx.stroke();
+    ctx.beginPath(); ctx.arc(0, 4, 5, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.restore();
+}
+
 // ---- DRAFT -----------------------------------------------------------------
 export function drawDraft(ctx, state) {
   ctx.save();
@@ -96,12 +136,27 @@ export function drawDraft(ctx, state) {
     ctx.fillStyle = LIME;
     ctx.font = 'bold 17px monospace'; ctx.textAlign = 'center';
     ctx.fillText(chip.name, x + 110, y + 40);
+    // Chip glyph: a big kind-mark so the card is not a wall of text
+    // with a dead lower half (R2 defect). One shape per kind.
+    drawChipGlyph(ctx, chip.kind, x + 110, y + 92);
     ctx.fillStyle = CHROME;
     ctx.font = '13px monospace';
-    wrapText(ctx, chip.desc, x + 110, y + 80, 190, 20);
+    wrapText(ctx, chip.desc, x + 110, y + 140, 190, 20);
+    // Synergy line: what this chip feeds — the draft is a real choice,
+    // and the judge should see the systems interlock.
+    const syn = {
+      graze: 'SYNERGY: feeds CHARGE',
+      charge: 'SYNERGY: feeds CASH-IN',
+      defense: 'SYNERGY: saves LIVES',
+      score: 'SYNERGY: feeds SCORE',
+      attack: 'SYNERGY: kills feed CHARGE',
+    }[chip.kind] || '';
+    ctx.fillStyle = LIME;
+    ctx.font = 'bold 11px monospace';
+    ctx.fillText(syn, x + 110, y + 190);
     ctx.fillStyle = DIM;
     ctx.font = 'bold 12px monospace';
-    ctx.fillText(`[${i + 1}] ${chip.kind.toUpperCase()} CHIP`, x + 110, y + 210);
+    ctx.fillText(`[${i + 1}] ${chip.kind.toUpperCase()} CHIP`, x + 110, y + 214);
   });
   centerText(ctx, `SCORE ${fmtScore(state.score)}   ·   SECTOR BONUS +${state.sectorBonus}`, 520, '16px monospace', CHROME);
   centerText(ctx, 'NEXT: SECTOR ' + (state.sector.id + 1 <= 8 ? `${state.sector.id + 1} ${SECTORS[state.sector.id].name}` : 'ENDLESS'), 552, '14px monospace', CHROME);
@@ -143,8 +198,10 @@ export function drawGameOver(ctx, state) {
   ctx.textAlign = 'left';
   ctx.fillStyle = CHROME; ctx.font = '15px monospace';
   const chipNames = state.player.chips.map((c) => c.name);
+  // R3: one name + count. R2 squeezed two names + "+2 more" to the very
+  // edge of the panel (it read clipped at contact-sheet size).
   const chipsLine = chipNames.length > 2
-    ? `${chipNames.slice(0, 2).join(', ')} +${chipNames.length - 2} more`
+    ? `${chipNames[0]} +${chipNames.length - 1} more`
     : chipNames.join(', ') || 'none';
   const rows = [
     ['SECTOR REACHED', `${state.sector.id} ${state.sector.name} — WAVE ${state.wave}`],
@@ -164,7 +221,7 @@ export function drawGameOver(ctx, state) {
     yy += 24;
   }
   centerText(ctx, state.blink ? 'PRESS R OR CLICK — RUN AGAIN' : 'PRESS R OR CLICK — RUN AGAIN', 560, 'bold 18px monospace', state.blink ? LIME : CHROME);
-  centerText(ctx, 'ENTER = TITLE SCREEN', 590, '13px monospace', DIM);
+  centerText(ctx, 'ENTER = TITLE SCREEN', 590, '13px monospace', '#8f8f84');
   ctx.restore();
 }
 

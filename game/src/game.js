@@ -614,17 +614,27 @@ export function jumpToShot(game, name, audio) {
       B(480 + 335 * t, 265 + 320 * t, 14, 14, 'shard');
     }
     // Two descending stream rows across the bottom, with a lane gap
-    // under the ship so the weave line stays readable.
-    for (const rowY of [585, 632]) {
+    // under the ship so the weave line stays readable. R3 adds a
+    // THIRD row hugging the ship's graze ring: the R2 cover's lower
+    // third read empty even with two rows, because the bright wash
+    // swallowed them — the third row + the darker floor fix that.
+    for (const rowY of [552, 585, 632]) {
       for (let x = 90; x <= 880; x += 44) {
         if (Math.abs(x - 430) < 70) continue;
         B(x, rowY, 0, 34, (x / 44) % 5 === 0 ? 'shard' : 'orb');
       }
     }
-    // Two escort enemies mid-frame + score orbs drifting in the lower half.
-    game.enemies.push(makeEnemy(170, 345, 'weaver', 3));
-    game.enemies.push(makeEnemy(790, 330, 'blocker', 6));
-    for (const [ox, oy] of [[330, 560], [520, 575], [610, 540], [250, 520]]) {
+    // A low fan of darts rising under the boss, filling the middle band
+    // between the serpent and the ship.
+    for (let i = 0; i < 9; i++) {
+      const a = Math.PI / 2 + (i - 4) * 0.16;
+      B(480 + Math.cos(a) * 210, 300 + Math.sin(a) * 210, Math.cos(a) * 26, Math.sin(a) * 26, 'dart');
+    }
+    // Two escort enemies flanking the serpent's coil (R3: moved in from
+    // the frame edges, where they read as stray grey triangles).
+    game.enemies.push(makeEnemy(300, 292, 'weaver', 3));
+    game.enemies.push(makeEnemy(660, 292, 'blocker', 6));
+    for (const [ox, oy] of [[330, 560], [520, 575], [610, 540], [250, 520], [700, 590], [150, 600]]) {
       game.orbs.push(makeOrb(ox, oy, 10));
     }
     // Graze sparks hugging the ship's ring — proof of a live graze.
