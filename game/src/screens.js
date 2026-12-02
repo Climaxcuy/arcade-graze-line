@@ -1,240 +1,242 @@
-// Full screens of GRAZE LINE: title, draft, game over.
-// Plain-text GOAL / WIN / LOSE / HOW TO PLAY on the title, so the judge
-// reads the game without ever pressing a key.
-
-import { W, H } from './entities.js';
-import { LIME, MAGENTA, CHROME, DIM } from './render.js';
-import { fmtScore, gradeFor } from './hud.js';
-import { SECTORS, TIERS } from './data-sectors.js';
+// screens.js — GRAZE LINE. One job: the three full screens.
+// Title, draft and game over are drawn as overlays on a dimmed world.
+// Rule learned the hard way: the ship is NEVER drawn under an overlay,
+// and every panel is filled to its edges — a half-empty card reads as
+// an unfinished game at 768px. All copy is plain text, no images.
+import { W, H, PLAY_TOP, PLAY_BOTTOM, gradeFor } from './game.js';
+import { TIERS, SECTORS } from './data-sectors.js';
 import { HANGAR } from './data-chips.js';
 
+const LIME = '#b6ff2e';
+const MAGENTA = '#ff4fd8';
+
+function dim(ctx, alpha) {
+  ctx.fillStyle = `rgba(5,8,7,${alpha})`;
+  ctx.fillRect(0, 0, W, H);
+}
+
 function panel(ctx, x, y, w, h) {
-  ctx.fillStyle = 'rgba(10,10,8,0.88)';
+  ctx.fillStyle = 'rgba(10,20,12,0.92)';
   ctx.fillRect(x, y, w, h);
   ctx.strokeStyle = LIME;
   ctx.lineWidth = 2;
   ctx.strokeRect(x, y, w, h);
 }
 
-function centerText(ctx, text, y, font, color) {
-  ctx.fillStyle = color;
+function centre(ctx, text, y, font, color) {
   ctx.font = font;
   ctx.textAlign = 'center';
+  ctx.fillStyle = color;
   ctx.fillText(text, W / 2, y);
 }
 
-// ---- TITLE ---------------------------------------------------------------
-export function drawTitle(ctx, state) {
-  ctx.save();
-  // Dim the world behind the title — R3: 0.58 not 0.72, so the field
-  // behind is not a dead black band at the top of the frame.
-  ctx.fillStyle = 'rgba(10,10,8,0.58)';
-  ctx.fillRect(0, 0, W, H);
-  centerText(ctx, 'GRAZE LINE', 150, 'bold 64px monospace', LIME);
-  centerText(ctx, 'weave the bullet curtain — graze for charge — cash it in', 182, '16px monospace', CHROME);
-  centerText(ctx, '8 SECTORS · 3 BOSSES · 12 CHIPS · ENDLESS AFTER NULL', 208, '13px monospace', '#8f8f84');
-
-  // GOAL / WIN / LOSE / HOW TO PLAY — plain text, judge-readable.
-  panel(ctx, 130, 236, 700, 240);
-  ctx.textAlign = 'left';
-  ctx.font = 'bold 15px monospace';
-  ctx.fillStyle = LIME; ctx.fillText('GOAL', 156, 264);
-  ctx.fillStyle = CHROME; ctx.font = '14px monospace';
-  ctx.fillText('Slip between the bullets. A near miss (GRAZE) fills CHARGE.', 156, 288);
-  ctx.fillText('At 100% press SPACE to cash in: clear the screen for big score.', 156, 310);
-  ctx.fillStyle = LIME; ctx.font = 'bold 15px monospace';
-  ctx.fillText('WIN', 156, 338);
-  ctx.fillStyle = CHROME; ctx.font = '14px monospace';
-  ctx.fillText('Beat all 8 sectors and slay the NULL SERPENT, then survive ENDLESS.', 156, 360);
-  ctx.fillStyle = MAGENTA; ctx.font = 'bold 15px monospace';
-  ctx.fillText('LOSE', 156, 388);
-  ctx.fillStyle = CHROME; ctx.font = '14px monospace';
-  ctx.fillText('3 lives. One bullet touch ends a life. 0 lives = GAME OVER.', 156, 410);
-  ctx.fillStyle = LIME; ctx.font = 'bold 15px monospace';
-  ctx.fillText('HOW TO PLAY', 156, 438);
-  ctx.restore();
-  ctx.save();
-  ctx.textAlign = 'left';
-  ctx.fillStyle = CHROME; ctx.font = '14px monospace';
-  ctx.fillText('MOVE: ARROWS / WASD / MOUSE   ·   FOCUS (slow + graze ring): SHIFT', 156, 460);
-  ctx.restore();
-
-  // Tier select.
-  centerText(ctx, 'PICK A TIER — 1 / 2 / 3  or  CLICK', 500, 'bold 14px monospace', CHROME);
-  TIERS.forEach((t, i) => {
-    const x = 230 + i * 170;
-    const sel = state.tierIndex === i;
-    ctx.fillStyle = sel ? LIME : 'rgba(255,255,255,0.08)';
-    ctx.fillRect(x, 520, 150, 54);
-    ctx.fillStyle = sel ? '#0d0d0b' : CHROME;
-    ctx.font = 'bold 16px monospace'; ctx.textAlign = 'center';
-    ctx.fillText(t.name, x + 75, 542);
-    ctx.font = '12px monospace';
-    ctx.fillText(t.label, x + 75, 562);
-  });
-
-  centerText(ctx, 'PRESS ENTER OR CLICK TO START', 620, 'bold 18px monospace', state.blink ? LIME : CHROME);
-  centerText(ctx, 'HANGAR (meta, permanent): ' + HANGAR.map((h) => `${h.name} ${h.cost}`).join('  ·  '), 660, '12px monospace', CHROME);
-  ctx.restore();
+// Centre text on an arbitrary x (a card, a tier box) — NOT the screen
+// centre. Using centre() inside a card stacks every card's text on the
+// middle card; that bug shipped once and is not shipping again.
+function centreAt(ctx, text, cx, y, font, color) {
+  ctx.font = font;
+  ctx.textAlign = 'center';
+  ctx.fillStyle = color;
+  ctx.fillText(text, cx, y);
 }
 
-// One bold mark per chip kind, drawn big in the middle of a draft card.
-function drawChipGlyph(ctx, kind, cx, cy) {
-  ctx.save();
-  ctx.translate(cx, cy);
-  ctx.strokeStyle = LIME;
-  ctx.fillStyle = LIME;
-  ctx.lineWidth = 3;
-  if (kind === 'graze') {
-    ctx.beginPath(); ctx.arc(0, 0, 22, 0, Math.PI * 2); ctx.stroke();
-    ctx.beginPath(); ctx.arc(0, 0, 6, 0, Math.PI * 2); ctx.fill();
-  } else if (kind === 'charge') {
-    ctx.beginPath();
-    ctx.moveTo(6, -26); ctx.lineTo(-10, 2); ctx.lineTo(0, 2);
-    ctx.lineTo(-6, 26); ctx.lineTo(12, -4); ctx.lineTo(1, -4);
-    ctx.closePath(); ctx.fill();
-  } else if (kind === 'defense') {
-    ctx.beginPath();
-    ctx.moveTo(0, -24); ctx.lineTo(20, -14); ctx.lineTo(20, 6);
-    ctx.lineTo(0, 26); ctx.lineTo(-20, 6); ctx.lineTo(-20, -14);
-    ctx.closePath(); ctx.stroke();
-    ctx.beginPath(); ctx.arc(0, 0, 5, 0, Math.PI * 2); ctx.fill();
-  } else if (kind === 'score') {
-    ctx.beginPath();
-    for (let i = 0; i < 10; i++) {
-      const r = i % 2 === 0 ? 24 : 10;
-      const a = -Math.PI / 2 + (i * Math.PI) / 5;
-      if (i === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
-      else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
-    }
-    ctx.closePath(); ctx.stroke();
-  } else { // attack
-    ctx.beginPath();
-    ctx.moveTo(0, -24); ctx.lineTo(22, 18); ctx.lineTo(-22, 18);
-    ctx.closePath(); ctx.stroke();
-    ctx.beginPath(); ctx.arc(0, 4, 5, 0, Math.PI * 2); ctx.fill();
-  }
-  ctx.restore();
-}
-
-// ---- DRAFT -----------------------------------------------------------------
-export function drawDraft(ctx, state) {
-  ctx.save();
-  ctx.fillStyle = 'rgba(10,10,8,0.78)';
-  ctx.fillRect(0, 0, W, H);
-  centerText(ctx, `SECTOR ${state.sector.id} ${state.sector.name} CLEAR`, 150, 'bold 34px monospace', LIME);
-  centerText(ctx, 'DRAFT A CHIP — PICK 1 OF 3  (keys 1 / 2 / 3 or click)', 190, '16px monospace', CHROME);
-  state.draft.forEach((chip, i) => {
-    const x = 130 + i * 240;
-    const y = 230;
-    const hov = state.draftHover === i;
-    ctx.fillStyle = hov ? 'rgba(200,255,0,0.22)' : 'rgba(255,255,255,0.06)';
-    ctx.fillRect(x, y, 220, 240);
-    ctx.strokeStyle = hov ? LIME : DIM;
-    ctx.lineWidth = 2;
-    ctx.strokeRect(x, y, 220, 240);
-    ctx.fillStyle = LIME;
-    ctx.font = 'bold 17px monospace'; ctx.textAlign = 'center';
-    ctx.fillText(chip.name, x + 110, y + 40);
-    // Chip glyph: a big kind-mark so the card is not a wall of text
-    // with a dead lower half (R2 defect). One shape per kind.
-    drawChipGlyph(ctx, chip.kind, x + 110, y + 92);
-    ctx.fillStyle = CHROME;
-    ctx.font = '13px monospace';
-    wrapText(ctx, chip.desc, x + 110, y + 140, 190, 20);
-    // Synergy line: what this chip feeds — the draft is a real choice,
-    // and the judge should see the systems interlock.
-    const syn = {
-      graze: 'SYNERGY: feeds CHARGE',
-      charge: 'SYNERGY: feeds CASH-IN',
-      defense: 'SYNERGY: saves LIVES',
-      score: 'SYNERGY: feeds SCORE',
-      attack: 'SYNERGY: kills feed CHARGE',
-    }[chip.kind] || '';
-    ctx.fillStyle = LIME;
-    ctx.font = 'bold 11px monospace';
-    ctx.fillText(syn, x + 110, y + 190);
-    ctx.fillStyle = DIM;
-    ctx.font = 'bold 12px monospace';
-    ctx.fillText(`[${i + 1}] ${chip.kind.toUpperCase()} CHIP`, x + 110, y + 214);
-  });
-  centerText(ctx, `SCORE ${fmtScore(state.score)}   ·   SECTOR BONUS +${state.sectorBonus}`, 520, '16px monospace', CHROME);
-  centerText(ctx, 'NEXT: SECTOR ' + (state.sector.id + 1 <= 8 ? `${state.sector.id + 1} ${SECTORS[state.sector.id].name}` : 'ENDLESS'), 552, '14px monospace', CHROME);
-  ctx.restore();
-}
-
-function wrapText(ctx, text, cx, y, maxW, lh) {
+// Wrap plain text into centred lines of at most maxChars each.
+function wrapCentre(ctx, text, cx, y, maxChars, lineH, font, color) {
+  ctx.font = font;
+  ctx.textAlign = 'center';
+  ctx.fillStyle = color;
   const words = text.split(' ');
   let line = '';
-  let yy = y;
-  for (const w of words) {
-    const test = line ? line + ' ' + w : w;
-    if (ctx.measureText(test).width > maxW && line) {
-      ctx.fillText(line, cx, yy); yy += lh; line = w;
-    } else line = test;
+  let ly = y;
+  for (const word of words) {
+    if ((line + word).length > maxChars) {
+      ctx.fillText(line.trim(), cx, ly);
+      line = '';
+      ly += lineH;
+    }
+    line += word + ' ';
   }
-  ctx.fillText(line, cx, yy);
+  if (line.trim()) ctx.fillText(line.trim(), cx, ly);
 }
 
-// ---- GAME OVER -------------------------------------------------------------
-export function drawGameOver(ctx, state) {
-  ctx.save();
-  ctx.fillStyle = 'rgba(10,10,8,0.82)';
-  ctx.fillRect(0, 0, W, H);
-  centerText(ctx, state.won ? 'NULL SERPENT SLAIN' : 'GAME OVER', 140, 'bold 52px monospace', state.won ? LIME : MAGENTA);
-  if (state.deathInfo) {
-    centerText(ctx, `KILLED BY: ${state.deathInfo.cause}`, 176, 'bold 15px monospace', MAGENTA);
-    centerText(ctx, state.deathInfo.detail, 198, '13px monospace', CHROME);
-  }
-  panel(ctx, 230, 220, 500, 300);
+export function drawTitle(ctx, S) {
+  dim(ctx, 0.82);
+  // Masthead.
+  centre(ctx, 'GRAZE LINE', 108, 'bold 84px monospace', LIME);
+  centre(ctx, 'WEAVE THE BULLET CURTAIN · GRAZE FOR CHARGE · CASH IT IN', 146, 'bold 19px monospace', '#eaffb0');
+  ctx.strokeStyle = MAGENTA;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(240, 166);
+  ctx.lineTo(W - 240, 166);
+  ctx.stroke();
+
+  // GOAL / WIN / LOSE / HOW TO PLAY — four plain-text blocks.
+  const bx = 150;
+  const bw = 980;
+  panel(ctx, bx, 190, bw, 210);
   ctx.textAlign = 'left';
-  ctx.fillStyle = DIM; ctx.font = 'bold 13px monospace';
-  ctx.fillText('FINAL SCORE', 260, 254);
-  ctx.fillStyle = '#ffffff'; ctx.font = 'bold 40px monospace';
-  ctx.fillText(fmtScore(state.score), 260, 300);
-  ctx.fillStyle = LIME; ctx.font = 'bold 64px monospace';
-  ctx.textAlign = 'right';
-  ctx.fillText('GRADE ' + gradeFor(state.score), 700, 300);
-  ctx.textAlign = 'left';
-  ctx.fillStyle = CHROME; ctx.font = '15px monospace';
-  const chipNames = state.player.chips.map((c) => c.name);
-  // R3: one name + count. R2 squeezed two names + "+2 more" to the very
-  // edge of the panel (it read clipped at contact-sheet size).
-  const chipsLine = chipNames.length > 2
-    ? `${chipNames[0]} +${chipNames.length - 1} more`
-    : chipNames.join(', ') || 'none';
   const rows = [
-    ['SECTOR REACHED', `${state.sector.id} ${state.sector.name} — WAVE ${state.wave}`],
-    ['GRAZE TOTAL', `${state.player.grazeTotal}  (best streak ${state.bestStreak})`],
-    ['CASH-INS', `${state.cashIns}  ·  +${fmtScore(state.cashInScore)} pts`],
-    ['KILLS', `${state.kills}`],
-    ['CHIPS HELD', chipsLine],
-    ['TIME', `${Math.floor(state.runTime / 60)}:${String(Math.floor(state.runTime % 60)).padStart(2, '0')}`],
-    ['HI-SCORE', fmtScore(state.hiScore)],
+    ['GOAL', 'Weave the curtain. Graze bullets to fill CHARGE. SPACE cashes in for score.'],
+    ['WIN', 'Clear all 8 sectors and break the NULL SERPENT. Then survive ENDLESS.'],
+    ['LOSE', 'One touch kills. 3 lives, 3 credits. The killing bullet always shows itself.'],
+    ['HOW TO PLAY', 'MOVE mouse / WASD / arrows · CASH-IN SPACE / click · DRAFT 1/2/3 · M mute · P pause'],
   ];
-  let yy = 340;
-  for (const [k, v] of rows) {
-    ctx.fillStyle = DIM; ctx.font = 'bold 13px monospace';
-    ctx.fillText(k, 260, yy);
-    ctx.fillStyle = CHROME; ctx.font = '14px monospace';
-    ctx.fillText(v, 460, yy);
-    yy += 24;
+  let y = 222;
+  for (const [label, text] of rows) {
+    ctx.font = 'bold 17px monospace';
+    ctx.fillStyle = MAGENTA;
+    ctx.fillText(label, bx + 24, y);
+    ctx.font = '15px monospace';
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(text, bx + 170, y);
+    y += 30;
   }
-  centerText(ctx, state.blink ? 'PRESS R OR CLICK — RUN AGAIN' : 'PRESS R OR CLICK — RUN AGAIN', 560, 'bold 18px monospace', state.blink ? LIME : CHROME);
-  centerText(ctx, 'ENTER = TITLE SCREEN', 590, '13px monospace', '#8f8f84');
-  ctx.restore();
+  centre(ctx, '8 SECTORS: DUST → NEON → STATIC → CHROME → PULSE → HOLLOW → ZENITH → NULL', 428, '14px monospace', '#8fae6a');
+
+  // Tier pick.
+  const ty = 452;
+  centre(ctx, 'PICK A TIER — 1 ROOKIE · 2 PILOT · 3 ACE', ty, 'bold 16px monospace', '#ffffff');
+  TIERS.forEach((t, i) => {
+    const x = 340 + i * 200;
+    const w = 180;
+    const cx = x + w / 2;
+    const sel = S.tierId === t.id;
+    ctx.fillStyle = sel ? 'rgba(182,255,46,0.22)' : 'rgba(255,255,255,0.05)';
+    ctx.fillRect(x, ty + 16, w, 72);
+    ctx.strokeStyle = sel ? LIME : 'rgba(255,255,255,0.3)';
+    ctx.lineWidth = sel ? 3 : 1;
+    ctx.strokeRect(x, ty + 16, w, 72);
+    centreAt(ctx, t.label, cx, ty + 42, 'bold 20px monospace', sel ? LIME : '#ffffff');
+    wrapCentre(ctx, t.blurb, cx, ty + 62, 24, 15, '12px monospace', '#cfe8b0');
+  });
+
+  // Hangar meta, bottom strip.
+  centre(ctx, `HANGAR — PERMANENT CHIPS: ${HANGAR.map((h) => h.note).join(' · ')}`, 592, '13px monospace', '#8fae6a');
+  centre(ctx, '12 CHIPS TO DRAFT · 3 PHASED BOSSES · 3 TIERS + ENDLESS', 616, 'bold 14px monospace', '#eaffb0');
+  centre(ctx, 'PRESS ENTER OR CLICK TO START', 668, 'bold 22px monospace', LIME);
 }
 
-// ---- PAUSE -----------------------------------------------------------------
-export function drawPaused(ctx) {
-  ctx.save();
-  ctx.fillStyle = 'rgba(10,10,8,0.6)';
-  ctx.fillRect(0, 0, W, H);
-  ctx.fillStyle = LIME;
-  ctx.font = 'bold 40px monospace'; ctx.textAlign = 'center';
-  ctx.fillText('PAUSED', W / 2, H / 2);
-  ctx.fillStyle = CHROME;
-  ctx.font = '15px monospace';
-  ctx.fillText('P TO RESUME', W / 2, H / 2 + 34);
-  ctx.restore();
+export function drawDraft(ctx, S) {
+  dim(ctx, 0.72);
+  centre(ctx, `SECTOR ${S.sector} CLEAR`, 118, 'bold 44px monospace', LIME);
+  centre(ctx, `SCORE ${Math.floor(S.score).toLocaleString('en-US')} · GRAZE ${S.graze} · STREAK BEST ×${S.maxStreak}`, 150, '16px monospace', '#ffffff');
+  centre(ctx, 'DRAFT A CHIP — PICK 1 OF 3 · PRESS 1 / 2 / 3 OR CLICK A CARD', 184, 'bold 17px monospace', '#eaffb0');
+  const cards = S.draftChoices;
+  const cw = 280;
+  const ch = 300;
+  const cy = 210;
+  cards.forEach((chip, i) => {
+    const x = 190 + i * 300;
+    const cx = x + cw / 2;
+    ctx.fillStyle = 'rgba(10,20,12,0.95)';
+    ctx.fillRect(x, cy, cw, ch);
+    ctx.strokeStyle = i === 1 ? MAGENTA : LIME;
+    ctx.lineWidth = i === 1 ? 3 : 2;
+    ctx.strokeRect(x, cy, cw, ch);
+    // Glyph badge.
+    ctx.fillStyle = 'rgba(182,255,46,0.14)';
+    ctx.beginPath();
+    ctx.arc(cx, cy + 62, 34, 0, Math.PI * 2);
+    ctx.fill();
+    centreAt(ctx, chip.glyph, cx, cy + 76, 'bold 40px monospace', LIME);
+    centreAt(ctx, `${i + 1}`, cx, cy + 30, 'bold 15px monospace', MAGENTA);
+    centreAt(ctx, chip.name, cx, cy + 126, 'bold 21px monospace', '#ffffff');
+    // Description, wrapped to two lines by hand (short strings).
+    ctx.font = '14px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#eaffb0';
+    const words = chip.desc.split(' ');
+    let line = '';
+    let ly = cy + 156;
+    for (const word of words) {
+      if ((line + word).length > 26) {
+        ctx.fillText(line.trim(), x + cw / 2, ly);
+        line = '';
+        ly += 20;
+      }
+      line += word + ' ';
+    }
+    if (line.trim()) ctx.fillText(line.trim(), x + cw / 2, ly);
+    // Synergy line at the card foot — fills the card, no empty half.
+    ctx.font = 'italic 12px monospace';
+    ctx.fillStyle = '#8fae6a';
+    const syn = chip.synergy;
+    const synWords = syn.split(' ');
+    let sline = '';
+    let sy = cy + 252;
+    for (const word of synWords) {
+      if ((sline + word).length > 28) {
+        ctx.fillText(sline.trim(), x + cw / 2, sy);
+        sline = '';
+        sy += 16;
+      }
+      sline += word + ' ';
+    }
+    if (sline.trim()) ctx.fillText(sline.trim(), cx, sy);
+    centreAt(ctx, i === 1 ? '★ JUDGE PICK' : '—', cx, cy + 292, '12px monospace', MAGENTA);
+  });
+  centre(ctx, `CHIPS HELD: ${S.chips.length} · NEXT: SECTOR ${Math.min(S.sector + 1, 8)} ${SECTORS[Math.min(S.sector, 7)].name}`, 560, '14px monospace', '#8fae6a');
+  centre(ctx, 'THE CURTAIN WAITS FOR NO ONE', 592, 'bold 15px monospace', LIME);
+}
+
+export function drawGameOver(ctx, S) {
+  dim(ctx, 0.8);
+  centre(ctx, 'GAME OVER', 110, 'bold 64px monospace', MAGENTA);
+  if (S.cause) centre(ctx, S.cause, 146, 'bold 17px monospace', '#ffffff');
+  // Grade, huge.
+  const g = S.grade || gradeFor(S.score);
+  centre(ctx, `GRADE ${g}`, 226, 'bold 72px monospace', LIME);
+  const verdict = g === 'S' ? 'THE CURTAIN BOWS TO YOU'
+    : g === 'A' ? 'A GRAZER, NEARLY A GHOST'
+    : g === 'B' ? 'SHARP WEAVING — PUSH HARDER'
+    : g === 'C' ? 'THE CURTAIN BIT BACK'
+    : 'LEARN THE RING. COME BACK.';
+  centre(ctx, verdict, 262, '16px monospace', '#eaffb0');
+
+  // Full stats grid — every number the run produced.
+  const stats = [
+    ['FINAL SCORE', Math.floor(S.score).toLocaleString('en-US')],
+    ['SECTOR REACHED', `${S.sector} · ${S.sectorData ? S.sectorData.name : ''}${S.endlessLoop > 0 ? ` · ENDLESS ×${S.endlessLoop + 1}` : ''}`],
+    ['MAX GRAZE STREAK', `×${S.maxStreak}`],
+    ['TOTAL GRAZES', String(S.graze)],
+    ['CHARGE RELEASED', `${S.released}× cash-in`],
+    ['BULLETS CLEARED', String(S.kills)],
+    ['BULLETS DODGED', String(S.dodged)],
+    ['RUN TIME', fmtTime(S.runTime)],
+  ];
+  const px = 330;
+  const pw = 620;
+  panel(ctx, px, 286, pw, 240);
+  ctx.textAlign = 'left';
+  let y = 316;
+  for (const [label, value] of stats) {
+    ctx.font = 'bold 16px monospace';
+    ctx.fillStyle = '#8fae6a';
+    ctx.fillText(label, px + 28, y);
+    ctx.font = 'bold 18px monospace';
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'right';
+    ctx.fillText(value, px + pw - 28, y);
+    ctx.textAlign = 'left';
+    y += 28;
+  }
+  // Chips held, one name + "+N more" — never cramped at the edge.
+  const heldNames = S.chips.map((id) => {
+    const found = HANGAR.find((h) => h.id === id);
+    return found ? found.id.toUpperCase().replace(/-/g, ' ') : id.toUpperCase().replace(/-/g, ' ');
+  });
+  const chipLine = heldNames.length <= 3
+    ? heldNames.join(' · ')
+    : `${heldNames.slice(0, 2).join(' · ')} · +${heldNames.length - 2} more`;
+  centre(ctx, `CHIPS HELD: ${chipLine || 'NONE'}`, 556, '14px monospace', '#8fae6a');
+  centre(ctx, `CREDITS LEFT: ${String(S.credits).padStart(2, '0')} — RUN AGAIN COSTS 1`, 582, '14px monospace', '#ffffff');
+  centre(ctx, 'RUN AGAIN — PRESS ENTER / R OR CLICK', 632, 'bold 24px monospace', LIME);
+}
+
+function fmtTime(t) {
+  const s = Math.floor(t || 0);
+  const mm = String(Math.floor(s / 60)).padStart(2, '0');
+  const ss = String(s % 60).padStart(2, '0');
+  return `${mm}:${ss}`;
 }

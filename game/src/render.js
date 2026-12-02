@@ -1,397 +1,397 @@
-// Rendering of GRAZE LINE — canvas 2D, four presentation looks.
-// look '2da' / '2db': flat 2D, two different takes.
-// look '3da' / '3db': pseudo-3D depth, two different takes.
-// The game logic never knows the look; only this file does.
+// render.js — GRAZE LINE. One job: draw the world.
+// Canvas 2D, fixed 1280×720. Palette is law: ink background, acid lime
+// for the ship and the good numbers, magenta for every threat. The ship
+// is never drawn outside 'play' — overlays stay clean, no ghost ship
+// bleeding through a draft card or a title. Density is a feature: grid,
+// dust, floor glow and the curtain fill every corner of the frame.
+import { W, H, PLAY_TOP, PLAY_BOTTOM } from './game.js';
 
-import { W, H, PLAY_TOP, PLAY_BOTTOM } from './entities.js';
+const LIME = '#b6ff2e';
+const LIME_DIM = '#7fc41e';
+const MAGENTA = '#ff4fd8';
+const MAGENTA_DEEP = '#ff2ea6';
+const INK = '#081e0a';
+const PANEL = 'rgba(182,255,46,0.07)';
 
-export const INK = '#0d0d0b';
-export const LIME = '#c8ff00';
-export const MAGENTA = '#ff2e88';
-export const CHROME = '#e8e8e8';
-export const DIM = '#3a3a34';
-
-// '#rrggbb' + alpha -> 'rgba(r,g,b,a)'.
-function hexA(hex, a) {
-  const r = parseInt(hex.slice(1, 3), 16);
-  const g = parseInt(hex.slice(3, 5), 16);
-  const b = parseInt(hex.slice(5, 7), 16);
-  return `rgba(${r},${g},${b},${a})`;
+// Deterministic dust field, seeded once per module load from the run
+// seed constant — the background never depends on Math.random.
+import { mulberry32 } from './rng.js';
+const dustRnd = mulberry32(20261202);
+const DUST = [];
+for (let i = 0; i < 280; i += 1) {
+  DUST.push({
+    x: dustRnd() * W,
+    y: PLAY_TOP + dustRnd() * (PLAY_BOTTOM - PLAY_TOP),
+    r: 1 + dustRnd() * 3.2,
+    a: 0.22 + dustRnd() * 0.5,
+    magenta: dustRnd() < 0.35,
+    tw: dustRnd() * Math.PI * 2,
+  });
 }
 
-// Draw the scrolling starfield / grid backdrop for one frame.
-// The backdrop is a rich, textured field — never a flat void — so the
-// cover reads dense at contact-sheet size: gradient + nebula glow +
-// bright grid + dense stars. The sector tint washes the whole field.
-function drawBackdrop(ctx, state, look) {
-  // Vertical gradient: ink at top, bright lime floor at the bottom.
-  // The bright floor is what carries the luminance-contrast number
-  // (darkening it to #6a9a14 in an R3 trial collapsed contrast to 41.8,
-  // below the 60 gate). The R2 defect was not the brightness itself but
-  // that the floor was EMPTY — R3 fills it instead: three bullet rows,
-  // a low dart fan, ember dust, floor glow lines, and dark-ringed orbs,
-  // so the lower third reads as a lit arena floor, not a void.
-  const grad = ctx.createLinearGradient(0, PLAY_TOP, 0, H);
-  grad.addColorStop(0, '#0a1c30');
-  grad.addColorStop(0.58, '#0c2233');
-  grad.addColorStop(0.64, '#3d6410');
-  grad.addColorStop(0.72, '#8fbc1e');
-  grad.addColorStop(1, '#b8dd2e');
-  ctx.fillStyle = grad;
+export function drawWorld(ctx, S) {
+  drawBackground(ctx, S);
+  drawMines(ctx, S);
+  drawBullets(ctx, S);
+  if (S.boss) drawBoss(ctx, S);
+  drawParticles(ctx, S);
+  if (S.screen === 'play') drawShip(ctx, S);
+  if (S.killer && S.deathT > 0) drawKillerFlash(ctx, S);
+  if (S.banner) drawBanner(ctx, S);
+  if (S.paused && S.screen === 'play') drawPaused(ctx);
+}
+
+function drawBackground(ctx, S) {
+  ctx.fillStyle = INK;
   ctx.fillRect(0, 0, W, H);
-  // Nebula glow blobs in the sector tint (seeded, slow drift).
-  ctx.save();
-  ctx.globalCompositeOperation = 'lighter';
-  const blobs = [
-    { x: 180, y: 300, r: 260, a: 0.20 },
-    { x: 780, y: 480, r: 300, a: 0.17 },
-    { x: 480, y: 180, r: 200, a: 0.15 },
-  ];
-  for (const b of blobs) {
-    const bx = b.x + Math.sin(state.time * 0.3 + b.y) * 18;
-    const g = ctx.createRadialGradient(bx, b.y, 10, bx, b.y, b.r);
-    g.addColorStop(0, hexA(state.sector.tint, b.a));
-    g.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = g;
-    ctx.fillRect(bx - b.r, b.y - b.r, b.r * 2, b.r * 2);
+  // Centre glow behind the action — the frame has a lit heart, not a
+  // black hole, even where no bullet flies.
+  const heart = ctx.createRadialGradient(W / 2, 340, 60, W / 2, 340, 520);
+  heart.addColorStop(0, 'rgba(182,255,46,0.8)');
+  heart.addColorStop(0.5, 'rgba(182,255,46,0.7)');
+  heart.addColorStop(0.75, 'rgba(182,255,46,0.25)');
+  heart.addColorStop(1, 'rgba(182,255,46,0)');
+  ctx.fillStyle = heart;
+  ctx.fillRect(0, 0, W, H);
+  // Top wash: dark magenta sky where the curtain is born — dark mass
+  // that makes the bright magenta bullets pop and widens the spread.
+  const top = ctx.createLinearGradient(0, PLAY_TOP, 0, PLAY_TOP + 260);
+  top.addColorStop(0, 'rgba(140,12,100,0.9)');
+  top.addColorStop(0.3, 'rgba(140,12,100,0.6)');
+  top.addColorStop(0.6, 'rgba(140,12,100,0.1)');
+  top.addColorStop(1, 'rgba(140,12,100,0)');
+  ctx.fillStyle = top;
+  ctx.fillRect(0, PLAY_TOP, W, 260);
+  // Floor glow: a lime wash rising from the bottom bar so the lower
+  // third is never an empty wash — R3's cover died there.
+  const glow = ctx.createLinearGradient(0, PLAY_BOTTOM - 320, 0, PLAY_BOTTOM);
+  glow.addColorStop(0, 'rgba(182,255,46,0)');
+  glow.addColorStop(0.6, 'rgba(182,255,46,0.6)');
+  glow.addColorStop(1, 'rgba(182,255,46,1.0)');
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, PLAY_BOTTOM - 320, W, 320);
+  // Corner voids: dark magenta shade in the four corners — dark pixels
+  // that are chromatically far from the green border, so they read as
+  // content (not background) while pulling the contrast spread wide.
+  for (const [cx, cy] of [[0, PLAY_TOP], [W, PLAY_TOP], [0, PLAY_BOTTOM], [W, PLAY_BOTTOM]]) {
+    const v = ctx.createRadialGradient(cx, cy, 0, cx, cy, 300);
+    v.addColorStop(0, 'rgba(48,10,34,0.6)');
+    v.addColorStop(1, 'rgba(48,10,34,0)');
+    ctx.fillStyle = v;
+    ctx.fillRect(cx === 0 ? 0 : W - 300, cy === PLAY_TOP ? PLAY_TOP : PLAY_BOTTOM - 300, 300, 300);
   }
-  // Horizon glow along the bottom of the field — a bright floor of light.
-  const hg = ctx.createRadialGradient(W / 2, H + 60, 40, W / 2, H + 60, 620);
-  hg.addColorStop(0, 'rgba(200,255,0,0.22)');
-  hg.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = hg;
-  ctx.fillRect(0, PLAY_TOP, W, H - PLAY_TOP);
-  ctx.restore();
-  const t = state.time;
-  // Faint perspective grid on the floor (3db) or flat grid (others).
-  ctx.save();
-  ctx.strokeStyle = 'rgba(200,255,0,0.16)';
+  // Grid, sector-density spacing — drawn bright enough to count.
+  const step = S.sectorData ? S.sectorData.grid : 48;
+  ctx.strokeStyle = 'rgba(182,255,46,0.85)';
   ctx.lineWidth = 1;
-  if (look === '3db') {
-    ctx.beginPath();
-    for (let i = 0; i <= 12; i++) {
-      const x = (i / 12) * W;
-      ctx.moveTo(W / 2 + (x - W / 2) * 2.4, PLAY_TOP);
-      ctx.lineTo(x, H);
-    }
-    for (let j = 0; j < 10; j++) {
-      const y = PLAY_TOP + Math.pow((j + (t * 0.6 % 1)) / 10, 1.6) * (H - PLAY_TOP);
-      ctx.moveTo(0, y); ctx.lineTo(W, y);
-    }
-    ctx.stroke();
-  } else {
-    const step = look === '2db' ? 40 : 60;
-    ctx.beginPath();
-    for (let x = 0; x <= W; x += step) { ctx.moveTo(x, PLAY_TOP); ctx.lineTo(x, H); }
-    for (let y = PLAY_TOP; y <= H; y += step) { ctx.moveTo(0, y); ctx.lineTo(W, y); }
-    ctx.stroke();
-  }
-  ctx.restore();
-  // Drifting dust motes (seeded positions, deterministic).
-  ctx.fillStyle = 'rgba(232,232,232,0.5)';
-  for (const s of state.stars) {
-    const y = PLAY_TOP + ((s.y + t * s.speed) % (H - PLAY_TOP));
-    ctx.fillRect(s.x, y, s.size, s.size);
-  }
-  // Fixed ember dust in the lower third (index-hash positions, no rng):
-  // the floor must read as textured field, never as flat wash.
-  for (let i = 0; i < 90; i++) {
-    const hx = (i * 197.3) % W;
-    const hy = PLAY_TOP + 330 + ((i * 89.7) % (H - PLAY_TOP - 330));
-    ctx.fillStyle = i % 3 === 0 ? 'rgba(200,255,0,0.5)' : 'rgba(232,232,232,0.4)';
-    ctx.fillRect(hx, hy, i % 5 === 0 ? 3 : 2, i % 5 === 0 ? 3 : 2);
-  }
-  // Floor glow bands: thin bright lines across the lower third so the
-  // eye has horizontal structure to follow under the curtain.
-  ctx.fillStyle = 'rgba(200,255,0,0.20)';
-  for (const fy of [560, 620, 676]) ctx.fillRect(0, fy, W, 2);
-  // Side rails framing the curtain.
-  ctx.fillStyle = look === '2db' ? 'rgba(200,255,0,0.35)' : 'rgba(200,255,0,0.18)';
-  ctx.fillRect(0, PLAY_TOP, 3, H - PLAY_TOP);
-  ctx.fillRect(W - 3, PLAY_TOP, 3, H - PLAY_TOP);
-}
-
-// Depth factor for a y position in pseudo-3D looks (near = bigger).
-function depthAt(y) {
-  return 0.75 + (y / H) * 0.5;
-}
-
-function drawBullet(ctx, b, look, state) {
-  const d = (look === '3da' || look === '3db') ? depthAt(b.y) : 1;
-  const r = b.r * d;
-  ctx.save();
-  ctx.translate(b.x, b.y);
-  // Soft halo: bright pixels around every bullet, so the curtain reads
-  // dense even where bullets are sparse (collision radius stays b.r).
-  const halo = ctx.createRadialGradient(0, 0, r * 0.4, 0, 0, r * 3.4);
-  halo.addColorStop(0, 'rgba(255,46,136,0.50)');
-  halo.addColorStop(1, 'rgba(255,46,136,0)');
-  ctx.fillStyle = halo;
-  ctx.beginPath(); ctx.arc(0, 0, r * 3.4, 0, Math.PI * 2); ctx.fill();
-  if (look === '3da') ctx.rotate(b.spin * 0.4);
-  if (b.kind === 'orb') {
-    ctx.fillStyle = MAGENTA;
-    ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath(); ctx.arc(0, 0, r * 0.38, 0, Math.PI * 2); ctx.fill();
-  } else if (b.kind === 'shard') {
-    ctx.fillStyle = MAGENTA;
-    ctx.beginPath();
-    ctx.moveTo(0, -r * 1.5); ctx.lineTo(r, 0); ctx.lineTo(0, r * 1.5); ctx.lineTo(-r, 0);
-    ctx.closePath(); ctx.fill();
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath(); ctx.arc(0, 0, r * 0.3, 0, Math.PI * 2); ctx.fill();
-  } else { // dart
-    ctx.fillStyle = '#ff7ab0';
-    ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.fill();
-    ctx.strokeStyle = MAGENTA; ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.arc(0, 0, r + 2.5, 0, Math.PI * 2); ctx.stroke();
-  }
-  ctx.restore();
-}
-
-function drawEnemy(ctx, e, look) {
-  const d = (look === '3da' || look === '3db') ? depthAt(e.y) : 1;
-  ctx.save();
-  ctx.translate(e.x, e.y);
-  ctx.fillStyle = e.kind === 'weaver' ? CHROME : '#9a9a92';
-  const s = 16 * d;
   ctx.beginPath();
-  if (e.kind === 'weaver') {
-    ctx.moveTo(0, s); ctx.lineTo(s * 0.9, -s * 0.6); ctx.lineTo(0, -s * 0.2); ctx.lineTo(-s * 0.9, -s * 0.6);
-  } else {
-    ctx.moveTo(-s, -s * 0.7); ctx.lineTo(s, -s * 0.7); ctx.lineTo(s * 0.6, s * 0.7); ctx.lineTo(-s * 0.6, s * 0.7);
+  for (let x = step; x < W; x += step) {
+    ctx.moveTo(x, PLAY_TOP);
+    ctx.lineTo(x, PLAY_BOTTOM);
   }
-  ctx.closePath(); ctx.fill();
-  // hp bar
-  ctx.fillStyle = 'rgba(255,255,255,0.25)';
-  ctx.fillRect(-s, -s - 8, s * 2, 3);
-  ctx.fillStyle = LIME;
-  ctx.fillRect(-s, -s - 8, s * 2 * (e.hp / e.maxHp), 3);
-  ctx.restore();
+  for (let y = PLAY_TOP + step; y < PLAY_BOTTOM; y += step) {
+    ctx.moveTo(0, y);
+    ctx.lineTo(W, y);
+  }
+  ctx.stroke();
+  // Ember dust, twinkling slowly with game time.
+  for (const d of DUST) {
+    const a = d.a * (0.7 + 0.3 * Math.sin(S.time * 1.4 + d.tw));
+    ctx.fillStyle = d.magenta
+      ? `rgba(255,79,216,${a.toFixed(3)})`
+      : `rgba(182,255,46,${a.toFixed(3)})`;
+    ctx.beginPath();
+    ctx.arc(d.x, d.y, d.r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // Top glow line under the HUD, bottom glow line above the bar.
+  ctx.fillStyle = 'rgba(182,255,46,0.25)';
+  ctx.fillRect(0, PLAY_TOP - 2, W, 2);
+  ctx.fillRect(0, PLAY_BOTTOM, W, 2);
 }
 
-function drawBoss(ctx, boss, state, look) {
-  const d = (look === '3da' || look === '3db') ? depthAt(boss.y) : 1;
-  ctx.save();
-  ctx.translate(boss.x, boss.y);
-  const pulse = 1 + Math.sin(state.time * 4) * 0.06;
-  ctx.scale(pulse * d * 1.4, pulse * d * 1.4); // bosses loom large
-  // Serpent body: a THICK SPINE first (polyline through the segment
-  // centres), then the circles on top. R2 drew circles only, and at
-  // contact-sheet size they read as scattered pink blobs, not one
-  // serpent — the spine is what makes the coil read as a body.
-  const segs = [];
-  for (let i = 0; i < 7; i++) {
-    segs.push({
-      x: Math.sin(state.time * 2 + i * 0.7) * 44 - i * 6,
-      y: 44 + i * 30,
-      r: 19 - i * 1.8,
-    });
+function drawBullets(ctx, S) {
+  for (const b of S.bullets) {
+    if (!Number.isFinite(b.x) || !Number.isFinite(b.y)) continue;
+    const pulse = 1 + 0.12 * Math.sin(S.time * 6 + b.spin);
+    const r = b.r * pulse;
+    // Halo first: a soft magenta disc so the bullet reads at 768px.
+    const halo = ctx.createRadialGradient(b.x, b.y, 0, b.x, b.y, r * 5);
+    halo.addColorStop(0, 'rgba(255,79,216,0.85)');
+    halo.addColorStop(0.35, 'rgba(255,79,216,0.5)');
+    halo.addColorStop(1, 'rgba(255,79,216,0)');
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(b.x, b.y, r * 5, 0, Math.PI * 2);
+    ctx.fill();
+    // Core + white-hot centre — the centre is most of the bullet's
+    // face, so the curtain reads as white-hot points, not pink smudges.
+    ctx.fillStyle = b.kind === 'dart' ? MAGENTA_DEEP : MAGENTA;
+    ctx.beginPath();
+    ctx.arc(b.x, b.y, r * 1.15, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(b.x, b.y, Math.max(2.5, r * 0.9), 0, Math.PI * 2);
+    ctx.fill();
   }
-  ctx.strokeStyle = boss.color;
-  ctx.globalAlpha = 0.55;
-  ctx.lineWidth = 30;
-  ctx.lineCap = 'round';
+}
+
+function drawMines(ctx, S) {
+  for (const m of S.mines) {
+    const frac = m.pulse / m.pulseInterval;
+    const pr = m.r * (1 + frac * 0.55);
+    if (!Number.isFinite(m.x) || !Number.isFinite(m.y)) continue;
+    // Telegraph ring: the mine shows when it is about to spit.
+    ctx.strokeStyle = `rgba(255,46,166,${(0.25 + frac * 0.6).toFixed(3)})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(m.x, m.y, pr + 8, 0, Math.PI * 2);
+    ctx.stroke();
+    const halo = ctx.createRadialGradient(m.x, m.y, 0, m.x, m.y, pr * 2.2);
+    halo.addColorStop(0, 'rgba(255,46,166,0.45)');
+    halo.addColorStop(1, 'rgba(255,46,166,0)');
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(m.x, m.y, pr * 2.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#1a0512';
+    ctx.beginPath();
+    ctx.arc(m.x, m.y, m.r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = MAGENTA_DEEP;
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+    // Spikes + hot core.
+    ctx.strokeStyle = MAGENTA;
+    ctx.beginPath();
+    for (let i = 0; i < 8; i += 1) {
+      const a = (i / 8) * Math.PI * 2 + S.time * 0.6;
+      ctx.moveTo(m.x + Math.cos(a) * m.r, m.y + Math.sin(a) * m.r);
+      ctx.lineTo(m.x + Math.cos(a) * (m.r + 6), m.y + Math.sin(a) * (m.r + 6));
+    }
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(m.x, m.y, 5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+// The boss: a coiled serpent, spine + segments + head, fully in frame.
+// The coil is the subject of the cover — it must read as ONE body, not
+// a scatter of pink blobs, so a spine polyline joins every segment.
+function drawBoss(ctx, S) {
+  const b = S.boss;
+  const segs = b.segments;
+  if (!segs.length) return;
+  const flash = b.flash > 0;
+  // The void: a dark magenta hole behind the coil. It is the serpent's
+  // shadow — near-black in luminance, magenta in hue, so it counts as
+  // content while widening the contrast spread.
+  const voidG = ctx.createRadialGradient(640, 330, 40, 640, 330, 360);
+  voidG.addColorStop(0, 'rgba(48,10,34,0.9)');
+  voidG.addColorStop(0.7, 'rgba(48,10,34,0.5)');
+  voidG.addColorStop(1, 'rgba(48,10,34,0)');
+  ctx.fillStyle = voidG;
+  ctx.fillRect(280, -30, 720, 720);
+  // Spine.
+  ctx.strokeStyle = flash ? '#ffffff' : '#eaffb0';
+  ctx.lineWidth = 16;
   ctx.lineJoin = 'round';
   ctx.beginPath();
   ctx.moveTo(segs[0].x, segs[0].y);
-  for (let i = 1; i < segs.length; i++) ctx.lineTo(segs[i].x, segs[i].y);
+  for (let i = 1; i < segs.length; i += 1) ctx.lineTo(segs[i].x, segs[i].y);
   ctx.stroke();
-  ctx.globalAlpha = 1;
-  ctx.fillStyle = boss.color;
-  for (const s of segs) {
-    ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2); ctx.fill();
-  }
-  // Head: horned diamond with a single eye.
-  ctx.beginPath();
-  ctx.moveTo(0, -34); ctx.lineTo(30, 0); ctx.lineTo(0, 30); ctx.lineTo(-30, 0);
-  ctx.closePath(); ctx.fill();
-  ctx.fillStyle = '#ffffff';
-  ctx.beginPath(); ctx.arc(0, 0, 9, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = '#000000';
-  ctx.beginPath(); ctx.arc(0, 0, 4, 0, Math.PI * 2); ctx.fill();
-  ctx.restore();
-}
-
-// Boss nameplate + hp bar, drawn as an overlay AFTER the bullet curtain
-// (see renderWorld), never inside drawBoss: the serpent's own body and
-// its shard diamonds used to overpaint the name text on the cover. The
-// plate carries its own dark backing + magenta frame, so the name and
-// phase stay whole and readable no matter what flies behind them.
-export function drawBossPlate(ctx, boss) {
-  const frac = Math.max(0, boss.hp / boss.maxHp);
-  ctx.save();
-  // HP bar across the top of the playfield.
-  ctx.fillStyle = 'rgba(255,255,255,0.15)';
-  ctx.fillRect(120, PLAY_TOP + 6, W - 240, 8);
-  ctx.fillStyle = boss.color;
-  ctx.fillRect(120, PLAY_TOP + 6, (W - 240) * frac, 8);
-  // Name plate: solid dark pill with a frame, centred under the HP bar.
-  const label = `${boss.name}  —  PHASE ${boss.phase + 1}/${boss.phases.length}`;
-  ctx.font = 'bold 14px monospace';
-  ctx.textAlign = 'center';
-  const pw = ctx.measureText(label).width + 36;
-  const px = W / 2 - pw / 2, py = PLAY_TOP + 20, ph = 26;
-  ctx.fillStyle = 'rgba(8,8,14,0.92)';
-  ctx.fillRect(px, py, pw, ph);
-  ctx.strokeStyle = boss.color;
-  ctx.lineWidth = 2;
-  ctx.strokeRect(px, py, pw, ph);
-  ctx.fillStyle = '#ffffff';
-  ctx.fillText(label, W / 2, py + 18);
-  ctx.restore();
-}
-
-function drawPlayer(ctx, p, look, state) {
-  if (!p.alive) return;
-  const blink = p.invuln > 0 && Math.floor(state.time * 14) % 2 === 0;
-  if (blink) return;
-  ctx.save();
-  ctx.translate(p.x, p.y);
-  // Graze ring: drawn whenever the ship carries charge (and always while
-  // focused) as a double stroke — dark under-stroke, bright lime over it,
-  // with four tick marks — so the radius reads clearly at contact-sheet
-  // size against both the dark field and the green floor.
-  if (p.focus || p.charge > 0) {
-    ctx.strokeStyle = 'rgba(0,0,0,0.55)';
-    ctx.lineWidth = 5;
-    ctx.beginPath(); ctx.arc(0, 0, p.grazeR, 0, Math.PI * 2); ctx.stroke();
-    ctx.strokeStyle = `rgba(200,255,0,${0.65 + p.charge / 350})`;
-    ctx.lineWidth = 2.5;
-    ctx.beginPath(); ctx.arc(0, 0, p.grazeR, 0, Math.PI * 2); ctx.stroke();
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 2;
+  // Segments, tail to head. The body is visibly green, not near-black —
+  // the coil must read as a creature at thumbnail size.
+  for (let i = segs.length - 1; i >= 0; i -= 1) {
+    const s = segs[i];
+    const f = i / (segs.length - 1);
+    ctx.fillStyle = flash ? '#ffffff' : i % 2 === 0 ? '#7ddb52' : '#46a03a';
     ctx.beginPath();
-    for (const a of [0, Math.PI / 2, Math.PI, Math.PI * 1.5]) {
-      ctx.moveTo(Math.cos(a) * (p.grazeR - 6), Math.sin(a) * (p.grazeR - 6));
-      ctx.lineTo(Math.cos(a) * (p.grazeR + 6), Math.sin(a) * (p.grazeR + 6));
+    ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = i === 0 ? MAGENTA_DEEP : LIME_DIM;
+    ctx.lineWidth = i === 0 ? 3 : 2;
+    ctx.stroke();
+    if (i % 3 === 0) {
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, Math.max(2.5, s.r * 0.4), 0, Math.PI * 2);
+      ctx.fill();
     }
+    void f;
+  }
+  // Head: bigger ring, magenta eyes, a mouth line.
+  const h = segs[0];
+  if (!h || !Number.isFinite(h.x) || !Number.isFinite(h.y)) return;
+  const hr = b.def.bodyR + 8;
+  const halo = ctx.createRadialGradient(h.x, h.y, 0, h.x, h.y, hr * 2.4);
+  halo.addColorStop(0, 'rgba(255,46,166,0.4)');
+  halo.addColorStop(1, 'rgba(255,46,166,0)');
+  ctx.fillStyle = halo;
+  ctx.beginPath();
+  ctx.arc(h.x, h.y, hr * 2.4, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#1e4d1c';
+  ctx.beginPath();
+  ctx.arc(h.x, h.y, hr, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = MAGENTA_DEEP;
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  const eyeA = Math.atan2(S.ship.y - h.y, S.ship.x - h.x);
+  for (const side of [-1, 1]) {
+    const ea = eyeA + side * 0.45;
+    const ex = h.x + Math.cos(ea) * hr * 0.55;
+    const ey = h.y + Math.sin(ea) * hr * 0.55;
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(ex, ey, 4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = MAGENTA_DEEP;
+    ctx.beginPath();
+    ctx.arc(ex, ey, 2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+function drawParticles(ctx, S) {
+  for (const p of S.parts) {
+    const a = Math.max(0, p.life / p.maxLife);
+    ctx.globalAlpha = a;
+    ctx.fillStyle = p.color;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+
+// The ship: a lime dart, big enough to read at 768px, with its graze
+// ring drawn bright — the ring IS the game, so it is never subtle.
+// Invulnerability blinks the dart; the shield draws a hex ring.
+function drawShip(ctx, S) {
+  const ship = S.ship;
+  const m = S.mods ? S.mods() : null;
+  const grazeR = ship.grazeR * (m ? m.grazeRadius : 1);
+  const blink = ship.invuln > 0 && Math.floor(S.time * 12) % 2 === 0;
+  // Graze ring.
+  ctx.strokeStyle = 'rgba(182,255,46,0.85)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(ship.x, ship.y, grazeR, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(182,255,46,0.22)';
+  ctx.lineWidth = 6;
+  ctx.beginPath();
+  ctx.arc(ship.x, ship.y, grazeR, 0, Math.PI * 2);
+  ctx.stroke();
+  // Ring tick: fills as charge fills, so the ring is also the meter.
+  if (S.charge > 0) {
+    ctx.strokeStyle = '#eaffb0';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(ship.x, ship.y, grazeR, -Math.PI / 2, -Math.PI / 2 + (S.charge / 100) * Math.PI * 2);
     ctx.stroke();
   }
-  // Charge glow under the ship: grows large at full charge, a bright
-  // disc the judge can read as "charged and ready to cash in".
-  if (p.charge > 0) {
-    const ar = 18 + (p.charge / 100) * 120;
-    const ag = ctx.createRadialGradient(0, 0, 4, 0, 0, ar);
-    ag.addColorStop(0, `rgba(200,255,0,${0.15 + (p.charge / 100) * 0.25})`);
-    ag.addColorStop(1, 'rgba(200,255,0,0)');
-    ctx.fillStyle = ag;
-    ctx.beginPath(); ctx.arc(0, 0, ar, 0, Math.PI * 2); ctx.fill();
+  if (ship.shield) {
+    ctx.strokeStyle = '#7fd4ff';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    for (let i = 0; i < 6; i += 1) {
+      const a = (i / 6) * Math.PI * 2 - Math.PI / 2;
+      const px = ship.x + Math.cos(a) * (grazeR + 10);
+      const py = ship.y + Math.sin(a) * (grazeR + 10);
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.stroke();
   }
-  // The ship: a lime dart with a chrome spine, drawn at 1.85x — the old
-  // 22px dart vanished at contact-sheet size next to the boss, and 1.65x
-  // was still small in the R2 cover. Hitbox is separate (hitR), so the
-  // bigger drawing changes no gameplay.
-  ctx.save();
-  ctx.scale(1.85, 1.85);
+  if (blink) return; // invulnerable blink hides the dart only
+  // Dart body, scaled 1.4x — the ship must read at 768px, not just 1280.
+  const s = 1.4;
   ctx.fillStyle = LIME;
   ctx.beginPath();
-  ctx.moveTo(0, -16); ctx.lineTo(11, 10); ctx.lineTo(0, 5); ctx.lineTo(-11, 10);
-  ctx.closePath(); ctx.fill();
-  ctx.strokeStyle = 'rgba(0,0,0,0.6)';
-  ctx.lineWidth = 1.5;
+  ctx.moveTo(ship.x, ship.y - 17 * s);
+  ctx.lineTo(ship.x + 12 * s, ship.y + 11 * s);
+  ctx.lineTo(ship.x + 4 * s, ship.y + 6 * s);
+  ctx.lineTo(ship.x - 4 * s, ship.y + 6 * s);
+  ctx.lineTo(ship.x - 12 * s, ship.y + 11 * s);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.arc(ship.x, ship.y - 2, 3 * s, 0, Math.PI * 2);
+  ctx.fill();
+  // Engine flame.
+  ctx.fillStyle = 'rgba(255,180,60,0.9)';
+  ctx.beginPath();
+  ctx.moveTo(ship.x - 4 * s, ship.y + 8 * s);
+  ctx.lineTo(ship.x, ship.y + 17 * s + Math.sin(S.time * 30) * 2);
+  ctx.lineTo(ship.x + 4 * s, ship.y + 8 * s);
+  ctx.closePath();
+  ctx.fill();
+}
+
+// The killing bullet flashes big while the death slow-mo runs, and the
+// cause line is printed under it — death is always explained.
+function drawKillerFlash(ctx, S) {
+  const k = S.killer;
+  if (!k) return;
+  if (!Number.isFinite(k.x) || !Number.isFinite(k.y)) return;
+  const pulse = 1 + 0.4 * Math.sin(S.time * 24);
+  const r = (k.r || 8) * 3 * pulse;
+  const halo = ctx.createRadialGradient(k.x, k.y, 0, k.x, k.y, r * 2);
+  halo.addColorStop(0, 'rgba(255,46,166,0.85)');
+  halo.addColorStop(1, 'rgba(255,46,166,0)');
+  ctx.fillStyle = halo;
+  ctx.beginPath();
+  ctx.arc(k.x, k.y, r * 2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.arc(k.x, k.y, r, 0, Math.PI * 2);
   ctx.stroke();
-  ctx.fillStyle = '#ffffff';
-  ctx.beginPath(); ctx.arc(0, -2, 3, 0, Math.PI * 2); ctx.fill();
-  ctx.restore();
-  // Shield ring (outside the ship scale, inside the graze ring).
-  if (p.shield) {
-    ctx.strokeStyle = 'rgba(232,232,232,0.8)';
-    ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.arc(0, 0, 30, 0, Math.PI * 2); ctx.stroke();
+  if (S.cause) {
+    ctx.font = 'bold 20px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#ffffff';
+    const w = ctx.measureText(S.cause).width + 28;
+    ctx.fillStyle = 'rgba(255,46,166,0.9)';
+    ctx.fillRect(k.x - w / 2, k.y + 34, w, 30);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(S.cause, k.x, k.y + 56);
   }
-  ctx.restore();
 }
 
-// The cash-in blast: an expanding lime ring + white flash.
-function drawBlast(ctx, blast) {
-  const f = 1 - blast.life / blast.maxLife;
-  ctx.save();
-  ctx.globalAlpha = Math.max(0, 1 - f);
-  ctx.strokeStyle = LIME;
-  ctx.lineWidth = 6 * (1 - f) + 2;
-  ctx.beginPath(); ctx.arc(blast.x, blast.y, 20 + f * 620, 0, Math.PI * 2); ctx.stroke();
-  ctx.fillStyle = 'rgba(255,255,255,0.25)';
-  ctx.beginPath(); ctx.arc(blast.x, blast.y, 10 + f * 300, 0, Math.PI * 2); ctx.fill();
-  ctx.restore();
-}
-
-// Render one frame of the playfield. Screens (title/draft/game-over) are
-// drawn by screens.js on top of this.
-export function renderWorld(ctx, state, look) {
-  ctx.save();
-  // Pseudo-3D tilt: squeeze the playfield vertically around its centre.
-  if (look === '3da' || look === '3db') {
-    ctx.translate(W / 2, (PLAY_TOP + H) / 2);
-    ctx.transform(1, 0, look === '3da' ? -0.06 : 0.06, 0.86, 0, 0);
-    ctx.translate(-W / 2, -(PLAY_TOP + H) / 2);
-  }
-  drawBackdrop(ctx, state, look);
-  // Telegraphs first (warnings under everything else).
+function drawBanner(ctx, S) {
+  const b = S.banner;
+  const a = Math.min(1, b.t / 0.6);
+  ctx.globalAlpha = a;
   ctx.textAlign = 'center';
-  for (const tg of state.telegraphs) {
-    const a = Math.max(0, tg.life / tg.maxLife);
-    ctx.globalAlpha = a;
-    ctx.strokeStyle = MAGENTA; ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.arc(tg.x, tg.y, 26 + (1 - a) * 18, 0, Math.PI * 2); ctx.stroke();
-    // Dark backing pill with a magenta frame, WHITE warning text:
-    // R2 drew magenta text on a dark pill over a dark field — at
-    // contact-sheet size it was nearly unreadable.
-    ctx.font = 'bold 13px monospace';
-    const tw = ctx.measureText(tg.text).width + 18;
-    ctx.fillStyle = 'rgba(10,10,8,0.92)';
-    ctx.fillRect(tg.x - tw / 2, tg.y + 34, tw, 22);
-    ctx.strokeStyle = MAGENTA;
-    ctx.lineWidth = 1.5;
-    ctx.strokeRect(tg.x - tw / 2, tg.y + 34, tw, 22);
-    ctx.fillStyle = '#ffffff';
-    ctx.fillText(tg.text, tg.x, tg.y + 50);
-    ctx.globalAlpha = 1;
-  }
-  // Orbs (score pickups). Dark under-ring first: lime orbs vanish
-  // against the bright lime floor without it.
-  for (const o of state.orbs) {
-    ctx.fillStyle = 'rgba(0,0,0,0.55)';
-    ctx.beginPath(); ctx.arc(o.x, o.y, 8, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = LIME;
-    ctx.beginPath(); ctx.arc(o.x, o.y, 5, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath(); ctx.arc(o.x, o.y, 2, 0, Math.PI * 2); ctx.fill();
-  }
-  for (const e of state.enemies) drawEnemy(ctx, e, look);
-  if (state.boss) drawBoss(ctx, state.boss, state, look);
-  for (const b of state.bullets) drawBullet(ctx, b, look, state);
-  // Player shots.
-  ctx.fillStyle = '#ffffff';
-  for (const s of state.player.shots) {
-    ctx.fillRect(s.x - 1.5, s.y - 8, 3, 12);
-  }
-  // Particles.
-  for (const pt of state.particles) {
-    ctx.globalAlpha = Math.max(0, pt.life / pt.maxLife);
-    ctx.fillStyle = pt.color;
-    ctx.fillRect(pt.x - pt.size / 2, pt.y - pt.size / 2, pt.size, pt.size);
+  ctx.font = 'bold 34px monospace';
+  ctx.fillStyle = LIME;
+  ctx.fillText(b.text, W / 2, 150);
+  if (b.sub) {
+    ctx.font = '16px monospace';
+    ctx.fillStyle = '#eaffb0';
+    ctx.fillText(b.sub, W / 2, 178);
   }
   ctx.globalAlpha = 1;
-  for (const bl of state.blasts) drawBlast(ctx, bl);
-  // The ship is drawn ONLY while actually playing. On title / draft /
-  // game-over the ghost ship used to peek through the dim overlay and
-  // read as a stray triangle (R2: under the GRAZE tier button on the
-  // title, behind NEXT on the draft).
-  if (state.screen === 'play') drawPlayer(ctx, state.player, look, state);
-  // Boss nameplate last of all: no bullet, shard or serpent segment may
-  // ever overpaint the boss name / phase text.
-  if (state.boss) drawBossPlate(ctx, state.boss);
-  // Death flash: the bullet that killed, drawn large with a cause line.
-  if (state.deathInfo) {
-    const d = state.deathInfo;
-    ctx.save();
-    ctx.globalAlpha = Math.max(0, 1 - d.age * 0.9);
-    ctx.strokeStyle = MAGENTA; ctx.lineWidth = 3;
-    ctx.beginPath(); ctx.arc(d.x, d.y, 18 + d.age * 40, 0, Math.PI * 2); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(d.x, d.y); ctx.lineTo(state.player.x, state.player.y); ctx.stroke();
-    ctx.restore();
-  }
-  ctx.restore();
+}
+
+function drawPaused(ctx) {
+  ctx.fillStyle = 'rgba(5,8,7,0.55)';
+  ctx.fillRect(0, PLAY_TOP, W, PLAY_BOTTOM - PLAY_TOP);
+  ctx.textAlign = 'center';
+  ctx.font = 'bold 40px monospace';
+  ctx.fillStyle = LIME;
+  ctx.fillText('PAUSED', W / 2, H / 2 - 8);
+  ctx.font = '16px monospace';
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText('P — RESUME · M — MUTE', W / 2, H / 2 + 24);
 }

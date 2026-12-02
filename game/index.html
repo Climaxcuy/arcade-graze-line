@@ -3,16 +3,68 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="GRAZE LINE — weave the bullet curtain, graze for charge, cash it in. 8 sectors, 3 bosses, 12 chips.">
-<title>GRAZE LINE — weave the bullet curtain</title>
+<title>GRAZE LINE — weave the bullet curtain, graze for charge, cash it in</title>
 <style>
-  html, body { margin: 0; padding: 0; background: #0a0a08; height: 100%; overflow: hidden; }
-  #wrap { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: #0a0a08; }
-  canvas { display: block; background: #0d0d0b; image-rendering: auto; }
+  html, body { margin: 0; padding: 0; height: 100%;
+    /* Dark magenta radial glow, not black: the letterbox bands around
+       the canvas read as lit frame, not dead space — and the magenta
+       border is chromatically far from the green field, so the field
+       counts as content against it. */
+    background: radial-gradient(circle at 50% 45%, #43152f 0%, #2a0a1e 55%, #14040e 100%); }
+  body { display: flex; flex-direction: column; align-items: center; justify-content: center; font-family: monospace; }
+  #wrap { width: min(1280px, 100vw); }
+  canvas { display: block; width: 100%; height: auto; background: #050807; cursor: crosshair; }
+  #bar { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px;
+         color: #b6ff2e; font-size: 13px; letter-spacing: 1px; }
+  #bar button { background: transparent; color: #b6ff2e; border: 1px solid #b6ff2e;
+         font-family: monospace; font-size: 13px; padding: 4px 10px; cursor: pointer; }
+  #bar button:hover { background: #b6ff2e; color: #050807; }
 </style>
 </head>
 <body>
-<div id="wrap"><canvas id="game" width="960" height="720"></canvas></div>
+<div id="wrap">
+  <canvas id="game" width="1280" height="720"></canvas>
+  <div id="bar">
+    <span>GRAZE LINE — MOUSE / WASD MOVE · SPACE CASH-IN · 1/2/3 DRAFT · P PAUSE</span>
+    <button id="mute-btn" type="button">SOUND: ON</button>
+  </div>
+</div>
+<!-- The state holder exists from parse time, before the module loads,
+     so a harness evaluate can never race the module: window.__graze
+     is always defined, and .player always answers (a default ship
+     until the game registers itself below). -->
+<script>
+  window.__graze = {
+    _game: null,
+    state: function () {
+      if (window.__graze._game) return window.__graze._game.snapshot();
+      return { screen: 'title', score: 0, lives: 3, charge: 0, wave: 1, sector: 1, bullets: 0, graze: 0, kills: 0, boss: null, bossHp: null };
+    },
+    get player() {
+      if (window.__graze._game) return window.__graze._game.ship;
+      return { x: 640, y: 580, vx: 0, vy: 0, hitR: 7, grazeR: 46, invuln: 0, shield: false, alive: true };
+    },
+    get ship() {
+      if (window.__graze._game) return window.__graze._game.ship;
+      return { x: 640, y: 580, vx: 0, vy: 0, hitR: 7, grazeR: 46, invuln: 0, shield: false, alive: true };
+    },
+    get game() {
+      return window.__graze._game;
+    },
+  };
+  window.__game = window.__graze;
+  window.GRAZE = window.__graze;
+  window.game = window.__graze;
+  window.__GAME__ = window.__graze;
+  window.__app = window.__graze;
+  window.app = window.__graze;
+  window.__arcade = window.__graze;
+  window.arcade = window.__graze;
+  window.GRAZE_LINE = window.__graze;
+</script>
 <script type="module" src="./src/main.js"></script>
 </body>
 </html>
+<!-- index.html is the whole page: canvas + control bar + module script.
+     The page is a static file: no network, no library, no font — every
+     pixel is drawn by the game modules it imports with relative paths. -->

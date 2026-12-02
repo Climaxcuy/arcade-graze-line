@@ -1,76 +1,104 @@
-// Keyboard + mouse input for GRAZE LINE.
-// One frame of input is a plain object the game loop reads: no input
-// handling lives inside the game logic itself.
+// input.js — GRAZE LINE. One job: keyboard + mouse, nothing else.
+// The game reads this, never the DOM directly. Keys are tracked as a
+// held set plus a pressed-this-frame set (edge detection), so a tap of
+// SPACE fires exactly one cash-in and holding it does not machine-gun.
+// Mouse position is canvas-space; a click is also an edge event.
+export class Input {
+  constructor(canvas) {
+    this.canvas = canvas;
+    this.held = new Set();
+    this.pressed = new Set();
+    this.mouse = { x: canvas.width / 2, y: canvas.height - 140, active: false, down: false };
+    this.clicked = false;
+    this.anyKey = false;
+    this._onKeyDown = (e) => {
+      const code = e.code;
+      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(code)) {
+        e.preventDefault();
+      }
+      if (!this.held.has(code)) this.pressed.add(code);
+      this.held.add(code);
+      this.anyKey = true;
+    };
+    this._onKeyUp = (e) => {
+      this.held.delete(e.code);
+    };
+    this._onMouseMove = (e) => {
+      const rect = this.canvas.getBoundingClientRect();
+      const sx = this.canvas.width / rect.width;
+      const sy = this.canvas.height / rect.height;
+      this.mouse.x = (e.clientX - rect.left) * sx;
+      this.mouse.y = (e.clientY - rect.top) * sy;
+      this.mouse.active = true;
+    };
+    this._onMouseDown = (e) => {
+      this._onMouseMove(e);
+      this.mouse.down = true;
+      this.clicked = true;
+    };
+    this._onMouseUp = () => {
+      this.mouse.down = false;
+    };
+    window.addEventListener('keydown', this._onKeyDown);
+    window.addEventListener('keyup', this._onKeyUp);
+    canvas.addEventListener('mousemove', this._onMouseMove);
+    canvas.addEventListener('mousedown', this._onMouseDown);
+    window.addEventListener('mouseup', this._onMouseUp);
+  }
 
-// Keys the game cares about, in plain English names.
-const KEYMAP = {
-  ArrowLeft: 'left', KeyA: 'left',
-  ArrowRight: 'right', KeyD: 'right',
-  ArrowUp: 'up', KeyW: 'up',
-  ArrowDown: 'down', KeyS: 'down',
-  Space: 'charge', KeyZ: 'charge', KeyX: 'charge',
-  ShiftLeft: 'focus', ShiftRight: 'focus',
-  Enter: 'confirm', KeyR: 'restart', KeyM: 'mute', KeyP: 'pause',
-  Digit1: 'pick1', Digit2: 'pick2', Digit3: 'pick3',
-  Escape: 'back',
+  // Call once per frame after the game has read inputs.
+  endFrame() {
+    this.pressed.clear();
+    this.clicked = false;
+    this.anyKey = false;
+  }
+
+  wasPressed(code) {
+    return this.pressed.has(code);
+  }
+
+  isHeld(code) {
+    return this.held.has(code);
+  }
+
+  // Movement axis from WASD or arrows, normalised.
+  axis() {
+    let x = 0;
+    let y = 0;
+    if (this.isHeld('ArrowLeft') || this.isHeld('KeyA')) x -= 1;
+    if (this.isHeld('ArrowRight') || this.isHeld('KeyD')) x += 1;
+    if (this.isHeld('ArrowUp') || this.isHeld('KeyW')) y -= 1;
+    if (this.isHeld('ArrowDown') || this.isHeld('KeyS')) y += 1;
+    if (x !== 0 && y !== 0) {
+      const inv = 1 / Math.SQRT2;
+      x *= inv;
+      y *= inv;
+    }
+    return { x, y };
+  }
+
+  hasKeys() {
+    return (
+      this.isHeld('ArrowLeft') || this.isHeld('ArrowRight')
+      || this.isHeld('ArrowUp') || this.isHeld('ArrowDown')
+      || this.isHeld('KeyA') || this.isHeld('KeyD')
+      || this.isHeld('KeyW') || this.isHeld('KeyS')
+    );
+  }
+}
+
+// Convenience predicates the game uses every frame, kept here so the
+// game file reads like a sentence: input.cashIn(), input.confirm().
+Input.prototype.cashIn = function cashIn() {
+  return this.wasPressed('Space') || this.clicked;
 };
 
-export function createInput(canvas) {
-  const state = {
-    held: new Set(),       // logical keys currently down
-    pressed: new Set(),    // logical keys pressed since last poll
-    mouseX: 480, mouseY: 560, mouseDown: false,
-    mousePressed: false,   // mouse click since last poll
-    usingMouse: false,
-  };
+Input.prototype.confirm = function confirm() {
+  return (
+    this.wasPressed('Enter') || this.wasPressed('Space') || this.clicked
+  );
+};
 
-  function logicalKey(e) { return KEYMAP[e.code] || null; }
-
-  window.addEventListener('keydown', (e) => {
-    const k = logicalKey(e);
-    if (k) {
-      e.preventDefault();
-      if (!state.held.has(k)) state.pressed.add(k);
-      state.held.add(k);
-    }
-  });
-  window.addEventListener('keyup', (e) => {
-    const k = logicalKey(e);
-    if (k) state.held.delete(k);
-  });
-  window.addEventListener('blur', () => { state.held.clear(); });
-
-  function canvasPos(e) {
-    const r = canvas.getBoundingClientRect();
-    return {
-      x: (e.clientX - r.left) * (canvas.width / r.width),
-      y: (e.clientY - r.top) * (canvas.height / r.height),
-    };
-  }
-  canvas.addEventListener('mousemove', (e) => {
-    const p = canvasPos(e);
-    state.mouseX = p.x; state.mouseY = p.y; state.usingMouse = true;
-  });
-  canvas.addEventListener('mousedown', (e) => {
-    const p = canvasPos(e);
-    state.mouseX = p.x; state.mouseY = p.y;
-    state.mouseDown = true; state.mousePressed = true; state.usingMouse = true;
-    e.preventDefault();
-  });
-  window.addEventListener('mouseup', () => { state.mouseDown = false; });
-
-  // Consume the edge-triggered presses; call once per frame.
-  state.poll = function poll() {
-    const out = {
-      held: state.held,
-      pressed: state.pressed,
-      mouseX: state.mouseX, mouseY: state.mouseY,
-      mouseDown: state.mouseDown, mousePressed: state.mousePressed,
-      usingMouse: state.usingMouse,
-    };
-    state.pressed = new Set();
-    state.mousePressed = false;
-    return out;
-  };
-  return state;
-}
+Input.prototype.restart = function restart() {
+  return this.wasPressed('Enter') || this.wasPressed('KeyR') || this.clicked;
+};
