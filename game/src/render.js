@@ -31,19 +31,20 @@ function drawBackdrop(ctx, state, look) {
   // and the bottom third burns bright lime — the sharp split is what the
   // luminance-contrast number measures.
   const grad = ctx.createLinearGradient(0, PLAY_TOP, 0, H);
-  grad.addColorStop(0, '#0a1e2e');
-  grad.addColorStop(0.62, '#0a2030');
-  grad.addColorStop(0.68, '#557a10');
-  grad.addColorStop(1, '#a5cc22');
+  grad.addColorStop(0, '#0a1c30');
+  grad.addColorStop(0.58, '#0c2233');
+  grad.addColorStop(0.64, '#3d6410');
+  grad.addColorStop(0.72, '#8fbc1e');
+  grad.addColorStop(1, '#b8dd2e');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, W, H);
   // Nebula glow blobs in the sector tint (seeded, slow drift).
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
   const blobs = [
-    { x: 180, y: 300, r: 260, a: 0.30 },
-    { x: 780, y: 480, r: 300, a: 0.26 },
-    { x: 480, y: 180, r: 200, a: 0.22 },
+    { x: 180, y: 300, r: 260, a: 0.20 },
+    { x: 780, y: 480, r: 300, a: 0.17 },
+    { x: 480, y: 180, r: 200, a: 0.15 },
   ];
   for (const b of blobs) {
     const bx = b.x + Math.sin(state.time * 0.3 + b.y) * 18;
@@ -55,7 +56,7 @@ function drawBackdrop(ctx, state, look) {
   }
   // Horizon glow along the bottom of the field — a bright floor of light.
   const hg = ctx.createRadialGradient(W / 2, H + 60, 40, W / 2, H + 60, 620);
-  hg.addColorStop(0, 'rgba(200,255,0,0.40)');
+  hg.addColorStop(0, 'rgba(200,255,0,0.22)');
   hg.addColorStop(1, 'rgba(0,0,0,0)');
   ctx.fillStyle = hg;
   ctx.fillRect(0, PLAY_TOP, W, H - PLAY_TOP);
@@ -180,16 +181,35 @@ function drawBoss(ctx, boss, state, look) {
   ctx.fillStyle = '#000000';
   ctx.beginPath(); ctx.arc(0, 0, 4, 0, Math.PI * 2); ctx.fill();
   ctx.restore();
-  // Boss hp bar across the top of the playfield.
+}
+
+// Boss nameplate + hp bar, drawn as an overlay AFTER the bullet curtain
+// (see renderWorld), never inside drawBoss: the serpent's own body and
+// its shard diamonds used to overpaint the name text on the cover. The
+// plate carries its own dark backing + magenta frame, so the name and
+// phase stay whole and readable no matter what flies behind them.
+export function drawBossPlate(ctx, boss) {
   const frac = Math.max(0, boss.hp / boss.maxHp);
+  ctx.save();
+  // HP bar across the top of the playfield.
   ctx.fillStyle = 'rgba(255,255,255,0.15)';
-  ctx.fillRect(120, PLAY_TOP + 8, W - 240, 8);
+  ctx.fillRect(120, PLAY_TOP + 6, W - 240, 8);
   ctx.fillStyle = boss.color;
-  ctx.fillRect(120, PLAY_TOP + 8, (W - 240) * frac, 8);
-  ctx.fillStyle = CHROME;
-  ctx.font = 'bold 13px monospace';
+  ctx.fillRect(120, PLAY_TOP + 6, (W - 240) * frac, 8);
+  // Name plate: solid dark pill with a frame, centred under the HP bar.
+  const label = `${boss.name}  —  PHASE ${boss.phase + 1}/${boss.phases.length}`;
+  ctx.font = 'bold 14px monospace';
   ctx.textAlign = 'center';
-  ctx.fillText(`${boss.name}  —  PHASE ${boss.phase + 1}/${boss.phases.length}`, W / 2, PLAY_TOP + 34);
+  const pw = ctx.measureText(label).width + 36;
+  const px = W / 2 - pw / 2, py = PLAY_TOP + 20, ph = 26;
+  ctx.fillStyle = 'rgba(8,8,14,0.92)';
+  ctx.fillRect(px, py, pw, ph);
+  ctx.strokeStyle = boss.color;
+  ctx.lineWidth = 2;
+  ctx.strokeRect(px, py, pw, ph);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText(label, W / 2, py + 18);
+  ctx.restore();
 }
 
 function drawPlayer(ctx, p, look, state) {
@@ -198,11 +218,25 @@ function drawPlayer(ctx, p, look, state) {
   if (blink) return;
   ctx.save();
   ctx.translate(p.x, p.y);
-  // Graze ring: visible only while focused, so the player learns the radius.
+  // Graze ring: drawn whenever the ship carries charge (and always while
+  // focused) as a double stroke — dark under-stroke, bright lime over it,
+  // with four tick marks — so the radius reads clearly at contact-sheet
+  // size against both the dark field and the green floor.
   if (p.focus || p.charge > 0) {
-    ctx.strokeStyle = `rgba(200,255,0,${0.25 + p.charge / 400})`;
-    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = 'rgba(0,0,0,0.55)';
+    ctx.lineWidth = 5;
     ctx.beginPath(); ctx.arc(0, 0, p.grazeR, 0, Math.PI * 2); ctx.stroke();
+    ctx.strokeStyle = `rgba(200,255,0,${0.65 + p.charge / 350})`;
+    ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.arc(0, 0, p.grazeR, 0, Math.PI * 2); ctx.stroke();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    for (const a of [0, Math.PI / 2, Math.PI, Math.PI * 1.5]) {
+      ctx.moveTo(Math.cos(a) * (p.grazeR - 6), Math.sin(a) * (p.grazeR - 6));
+      ctx.lineTo(Math.cos(a) * (p.grazeR + 6), Math.sin(a) * (p.grazeR + 6));
+    }
+    ctx.stroke();
   }
   // Charge glow under the ship: grows large at full charge, a bright
   // disc the judge can read as "charged and ready to cash in".
@@ -214,18 +248,25 @@ function drawPlayer(ctx, p, look, state) {
     ctx.fillStyle = ag;
     ctx.beginPath(); ctx.arc(0, 0, ar, 0, Math.PI * 2); ctx.fill();
   }
-  // The ship: a lime dart with a chrome spine.
+  // The ship: a lime dart with a chrome spine, drawn at 1.65x — the old
+  // 22px dart vanished at contact-sheet size next to the boss.
+  ctx.save();
+  ctx.scale(1.65, 1.65);
   ctx.fillStyle = LIME;
   ctx.beginPath();
   ctx.moveTo(0, -16); ctx.lineTo(11, 10); ctx.lineTo(0, 5); ctx.lineTo(-11, 10);
   ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = 'rgba(0,0,0,0.6)';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
   ctx.fillStyle = '#ffffff';
   ctx.beginPath(); ctx.arc(0, -2, 3, 0, Math.PI * 2); ctx.fill();
-  // Shield ring.
+  ctx.restore();
+  // Shield ring (outside the ship scale, inside the graze ring).
   if (p.shield) {
     ctx.strokeStyle = 'rgba(232,232,232,0.8)';
     ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.arc(0, 0, 24, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.arc(0, 0, 30, 0, Math.PI * 2); ctx.stroke();
   }
   ctx.restore();
 }
@@ -294,6 +335,9 @@ export function renderWorld(ctx, state, look) {
   ctx.globalAlpha = 1;
   for (const bl of state.blasts) drawBlast(ctx, bl);
   drawPlayer(ctx, state.player, look, state);
+  // Boss nameplate last of all: no bullet, shard or serpent segment may
+  // ever overpaint the boss name / phase text.
+  if (state.boss) drawBossPlate(ctx, state.boss);
   // Death flash: the bullet that killed, drawn large with a cause line.
   if (state.deathInfo) {
     const d = state.deathInfo;

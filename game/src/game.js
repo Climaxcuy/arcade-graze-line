@@ -554,30 +554,86 @@ export function jumpToShot(game, name, audio) {
     const p = game.player;
     game.sectorIndex = 7;
     game.sector = SECTORS[7];
-    game.wave = 2;
-    game.score = 123456;
-    game.hiScore = 123456;
-    game.combo = 6;
+    // Final wave of the final sector, boss in its last phase: the cover
+    // must read as the climax of the run, not an early wave.
+    game.wave = 3;
+    game.score = 286450;
+    game.hiScore = 286450;
+    game.combo = 8;
     p.charge = 100;
-    p.grazeTotal = 214;
-    p.grazeStreak = 46;
+    p.grazeTotal = 386;
+    p.grazeStreak = 63;
     p.lives = 3;
     p.chips = [CHIPS[0], CHIPS[1], CHIPS[3]];
     p.shield = true;
+    // The ship sits INSIDE the lower curtain, ring lit, mid-graze —
+    // not stranded alone under an empty floor.
+    p.x = 430;
+    p.y = 505;
+    p.focus = true;
     spawnBoss(game);
     game.boss.phase = 2;
     game.boss.hp = Math.round(game.boss.maxHp * 0.3);
     game.bossPhase = 2;
     // Only the FINAL COIL warning stays on screen; the spawn warning is cleared.
     game.telegraphs.length = 0;
-    // A dense spiral curtain around the player, mid-graze.
-    for (let k = 0; k < 8; k++) {
-      patternSpiral(game.bullets, game.rng, 480, 260, 5, k * 0.45, 120);
-      patternRing(game.bullets, game.rng, 480, 300, 24, 110);
-      patternFan(game.bullets, game.rng, 480, 240, 12, 130, 1.6);
+    // The curtain is composed by hand (deterministic, no rng) so it
+    // fills the WHOLE frame — including the lower third that used to be
+    // empty gradient. Every bullet drifts slowly, and the nearest one
+    // stays ~85px from the ship: inside the picture, outside the graze
+    // ring, far outside the hitbox, so the staged frame is stable.
+    const B = (x, y, vx, vy, kind) => {
+      game.bullets.push({ x, y, vx, vy, kind, r: 6, grazed: false, dead: false, spin: 0 });
+    };
+    // Spiral arms winding out of the boss (upper frame).
+    for (let arm = 0; arm < 3; arm++) {
+      for (let i = 0; i < 10; i++) {
+        const r = 34 + i * 15.8;
+        const a = arm * (Math.PI * 2 / 3) + r * 0.022;
+        B(480 + Math.cos(a) * r, 215 + Math.sin(a) * r, Math.cos(a) * 26, Math.sin(a) * 26, 'shard');
+      }
     }
-    patternSerpent(game.bullets, game.rng, 480, 220, 2.0, 130);
-    game.telegraphs.push(makeTelegraph(700, 440, 'FINAL COIL — everything, at once', 3.0));
+    // A fan of darts at mid distance under the boss.
+    for (let i = 0; i < 13; i++) {
+      const a = Math.PI / 2 + (i - 6) * 0.11;
+      B(480 + Math.cos(a) * 128, 250 + Math.sin(a) * 128, Math.cos(a) * 30, Math.sin(a) * 30, 'dart');
+    }
+    // Two rings flanking the ship in the lower half.
+    for (let i = 0; i < 26; i++) {
+      const a = (i / 26) * Math.PI * 2;
+      B(640 + Math.cos(a) * 105, 425 + Math.sin(a) * 105, Math.cos(a) * 22, Math.sin(a) * 22, 'orb');
+    }
+    for (let i = 0; i < 22; i++) {
+      const a = (i / 22) * Math.PI * 2;
+      B(235 + Math.cos(a) * 88, 450 + Math.sin(a) * 88, Math.cos(a) * 22, Math.sin(a) * 22, 'orb');
+    }
+    // Diagonal shard lines from the boss down to both lower corners.
+    for (let i = 1; i <= 9; i++) {
+      const t = i / 10;
+      B(480 - 330 * t, 265 + 320 * t, -14, 14, 'shard');
+      B(480 + 335 * t, 265 + 320 * t, 14, 14, 'shard');
+    }
+    // Two descending stream rows across the bottom, with a lane gap
+    // under the ship so the weave line stays readable.
+    for (const rowY of [585, 632]) {
+      for (let x = 90; x <= 880; x += 44) {
+        if (Math.abs(x - 430) < 70) continue;
+        B(x, rowY, 0, 34, (x / 44) % 5 === 0 ? 'shard' : 'orb');
+      }
+    }
+    // Two escort enemies mid-frame + score orbs drifting in the lower half.
+    game.enemies.push(makeEnemy(170, 345, 'weaver', 3));
+    game.enemies.push(makeEnemy(790, 330, 'blocker', 6));
+    for (const [ox, oy] of [[330, 560], [520, 575], [610, 540], [250, 520]]) {
+      game.orbs.push(makeOrb(ox, oy, 10));
+    }
+    // Graze sparks hugging the ship's ring — proof of a live graze.
+    for (let i = 0; i < 14; i++) {
+      const a = (i / 14) * Math.PI * 2 + 0.2;
+      const gx = p.x + Math.cos(a) * 48, gy = p.y + Math.sin(a) * 48;
+      game.particles.push(makeParticle(gx, gy, Math.cos(a) * 12, Math.sin(a) * 12, 3.0, i % 3 === 0 ? '#ffffff' : '#c8ff00', 3 + (i % 3)));
+    }
+    game.telegraphs.push(makeTelegraph(745, 148, 'FINAL COIL — everything, at once', 3.0));
   } else if (name === 'draft') {
     startRun(game);
     const p = game.player;
